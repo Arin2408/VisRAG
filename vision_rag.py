@@ -1,7 +1,9 @@
 import requests
 import os
 import io
+import html
 import base64
+from string import Template
 import PIL
 from PIL import Image
 import tqdm
@@ -15,23 +17,232 @@ from dotenv import load_dotenv
 import fitz # PyMuPDF
 
 # --- Streamlit App Configuration ---
-st.set_page_config(layout="wide", page_title="VisRAG")
-st.title("VisRAG (Visual Retrieval-Augmented Generation)")
+st.set_page_config(
+    layout="wide",
+    page_title="VisRAG · Visual Retrieval-Augmented Generation",
+    page_icon="🔎",
+    initial_sidebar_state="expanded",
+)
+
+# Material UI dark palette — MUI default dark tokens.
+P = dict(
+    bg="#121212",                         # MUI dark default background
+    surface="#1E1E1E",                    # elevation paper
+    surface2="#272727",
+    border="rgba(255,255,255,0.12)",      # MUI divider (dark)
+    border_strong="rgba(255,255,255,0.23)",  # outlined input border
+    text="rgba(255,255,255,0.87)",        # text.primary
+    muted="rgba(255,255,255,0.60)",       # text.secondary
+    heading="#FFFFFF",
+    accent="#90CAF9",                     # primary.main (dark)
+    accent_soft="rgba(144,202,249,0.12)",
+    accent_text="rgba(0,0,0,0.87)",       # primary contrastText
+    input_bg="#1E1E1E",
+    answer_bg="#1E1E1E",
+    sidebar_bg="#1A1A1A",
+    shadow="0 2px 1px -1px rgba(0,0,0,0.5),0 1px 1px 0 rgba(0,0,0,0.4),0 1px 3px 0 rgba(0,0,0,0.35)",
+    shadow_lg="0 3px 5px -1px rgba(0,0,0,0.6),0 6px 10px 0 rgba(0,0,0,0.42),0 1px 18px 0 rgba(0,0,0,0.36)",
+)
+
+_CSS = Template(
+    """
+    @import url('https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap');
+
+    .stApp { background: $bg; }
+
+    html, body, [class*="css"], .stApp, input, textarea, button, select {
+        font-family: 'Roboto', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif;
+    }
+
+    /* ---- Global text-contrast enforcement (fixes text blending into bg) ---- */
+    .stApp, .stApp p, .stApp li, .stApp label, .stApp span,
+    [data-testid="stMarkdownContainer"], [data-testid="stMarkdownContainer"] p,
+    [data-testid="stMarkdownContainer"] li,
+    [data-testid="stWidgetLabel"], [data-testid="stWidgetLabel"] p,
+    .stRadio label, .stRadio div, [data-testid="stExpander"] summary,
+    [data-testid="stExpander"] summary p {
+        color: $text;
+    }
+    h1, h2, h3, h4, h5, h6,
+    [data-testid="stMarkdownContainer"] h1, [data-testid="stMarkdownContainer"] h2,
+    [data-testid="stMarkdownContainer"] h3 { color: $heading; }
+    [data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] p,
+    .stCaption, small { color: $muted !important; }
+
+    .block-container { padding-top: 2rem; padding-bottom: 4rem; max-width: 1080px; }
+
+    /* ---------- Hero (MUI elevated AppBar feel) ---------- */
+    .hero {
+        border: 1px solid $border;
+        border-radius: 12px;
+        padding: 2.4rem 2.6rem;
+        margin-bottom: 1.8rem;
+        background: $surface;
+        box-shadow: $shadow_lg;
+    }
+    .hero .eyebrow {
+        display: inline-flex; align-items: center; gap: 0.4rem;
+        font-size: 0.72rem; font-weight: 700; letter-spacing: 0.10em; text-transform: uppercase;
+        color: $accent; background: $accent_soft;
+        padding: 0.3rem 0.7rem; border-radius: 16px;
+    }
+    .hero h1 {
+        font-size: 2.25rem; font-weight: 700; line-height: 1.15;
+        letter-spacing: -0.01em; margin: 0.95rem 0 0; color: $heading;
+    }
+    .hero p { font-size: 1.0rem; color: $muted; margin: 0.65rem 0 0; max-width: 600px; line-height: 1.55; }
+    .hero .pills { margin-top: 1.3rem; display: flex; flex-wrap: wrap; gap: 0.5rem; }
+    .hero .pill {
+        background: $surface2; border: 1px solid $border;
+        padding: 0.34rem 0.85rem; border-radius: 16px;
+        font-size: 0.78rem; font-weight: 500; color: $muted;
+    }
+
+    /* ---------- Section headings ---------- */
+    .section-title {
+        font-size: 1.3rem; font-weight: 500; color: $heading;
+        margin: 0.4rem 0 0.15rem; display: flex; align-items: center; gap: 0.6rem;
+    }
+    .step-num {
+        display:inline-flex; align-items:center; justify-content:center;
+        height: 28px; width: 28px; border-radius: 50%;
+        font-size: 0.85rem; font-weight: 700; color: $accent_text; background: $accent;
+    }
+    .section-sub { color: $muted; font-size: 0.9rem; margin-bottom: 1rem; }
+
+    /* ---------- Cards (MUI Paper, equal height) ---------- */
+    div[data-testid="stVerticalBlockBorderWrapper"] {
+        border-radius: 12px !important;
+        border: 1px solid $border !important;
+        background: $surface !important;
+        box-shadow: $shadow;
+        padding: 0.4rem 0.2rem;
+    }
+    /* Make the Step-1 columns stretch their cards to equal height */
+    div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"] {
+        display: flex; flex-direction: column;
+    }
+    div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"] > div[data-testid="stVerticalBlockBorderWrapper"] {
+        flex: 1 1 auto;
+    }
+
+    /* ---------- Buttons (MUI contained / outlined) ---------- */
+    .stButton > button {
+        border-radius: 8px; font-weight: 500; padding: 0.5rem 1.05rem;
+        text-transform: uppercase; letter-spacing: 0.03em; font-size: 0.84rem;
+        background: transparent; border: 1px solid $border_strong; color: $accent;
+        box-shadow: none; transition: all 0.18s ease;
+    }
+    .stButton > button:hover {
+        border-color: $accent; background: $accent_soft; color: $accent;
+    }
+    .stButton > button[kind="primary"] {
+        background: $accent; color: $accent_text; border: 1px solid $accent;
+        box-shadow: $shadow;
+    }
+    .stButton > button[kind="primary"]:hover {
+        filter: brightness(1.06); color: $accent_text; box-shadow: $shadow_lg;
+    }
+
+    /* ---------- Inputs (MUI outlined field) ---------- */
+    .stTextInput > div > div > input {
+        border-radius: 8px; background: $input_bg; border: 1px solid $border_strong;
+        color: $text !important; padding: 0.6rem 0.8rem;
+    }
+    .stTextInput > div > div > input::placeholder { color: $muted; }
+    .stTextInput > div > div > input:focus {
+        border-color: $accent; box-shadow: 0 0 0 2px $accent_soft;
+    }
+    [data-testid="stFileUploaderDropzone"] {
+        background: $surface2; border: 1px dashed $border_strong; border-radius: 10px;
+    }
+    [data-testid="stFileUploaderDropzone"] * { color: $text; }
+
+    /* ---------- Sidebar ---------- */
+    section[data-testid="stSidebar"] { background: $sidebar_bg; border-right: 1px solid $border; }
+    section[data-testid="stSidebar"] * { color: $text; }
+    section[data-testid="stSidebar"] h2 { font-size: 1.05rem; font-weight: 500; color: $heading; }
+
+    /* ---------- Alerts (MUI Alert) ---------- */
+    [data-testid="stAlert"] { border-radius: 8px; border: 1px solid $border; }
+    [data-testid="stAlert"] p { color: $text; }
+
+    .status-row { display:flex; align-items:center; gap:0.55rem; font-size:0.88rem; margin:0.3rem 0; color:$muted; }
+    .dot { height:9px; width:9px; border-radius:50%; display:inline-block; }
+    .dot.on { background:#2E7D32; }
+    .dot.off { background:$border_strong; }
+
+    /* ---------- Answer card ---------- */
+    .answer-card {
+        background: $answer_bg; border: 1px solid $border; border-left: 4px solid $accent;
+        border-radius: 8px; padding: 1.25rem 1.45rem; line-height: 1.7;
+        font-size: 0.97rem; color: $text; box-shadow: $shadow;
+    }
+
+    [data-testid="stMetricValue"] { color: $accent; }
+    [data-testid="stMetricLabel"], [data-testid="stMetricLabel"] p { color: $muted; }
+
+    .app-footer { text-align:center; color:$muted; font-size:0.8rem; margin-top:2.5rem; line-height:1.7; }
+    .soft-div { height:1px; background:$border; border:none; margin:2rem 0 1.6rem; }
+
+    #MainMenu { visibility: hidden; }
+    footer { visibility: hidden; }
+    [data-testid="stHeader"] { background: transparent; }
+    """
+).substitute(P)
+
+st.markdown(f"<style>{_CSS}</style>", unsafe_allow_html=True)
+
+st.markdown(
+    """
+    <div class="hero">
+        <span class="eyebrow">Multimodal RAG</span>
+        <h1>Search anything you can see.</h1>
+        <p>VisRAG turns your charts, slides, and PDFs into an answerable knowledge base — ask in plain language and get grounded answers with the source page.</p>
+        <div class="pills">
+            <span class="pill">Cohere Embed-4</span>
+            <span class="pill">Gemini 2.5 Flash</span>
+            <span class="pill">Real-time retrieval</span>
+        </div>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
 
 # --- API Key Input ---
 load_dotenv()
 with st.sidebar:
     st.header("🔑 API Keys")
-    cohere_api_key = st.text_input("Cohere API Key", type="password", key=os.getenv("COHERE_API_KEY"))
-    google_api_key = st.text_input("Google API Key (Gemini)", type="password", key=os.getenv("GOOGLE_API_KEY"))
-    "[Get a Cohere API key](https://dashboard.cohere.com/api-keys)"
-    "[Get a Google API key](https://aistudio.google.com/app/apikey)"
+    st.caption("Keys stay in your session and are never stored. Enter them manually below.")
+
+    cohere_api_key = st.text_input(
+        "Cohere API Key",
+        type="password",
+        placeholder="co-...",
+    )
+    google_api_key = st.text_input(
+        "Google API Key (Gemini)",
+        type="password",
+        placeholder="AIza...",
+    )
+
+    st.markdown(
+        "<div style='font-size:0.82rem; margin-top:0.4rem;'>"
+        "↗ <a href='https://dashboard.cohere.com/api-keys' target='_blank'>Get a Cohere key</a> &nbsp;·&nbsp; "
+        "↗ <a href='https://aistudio.google.com/app/apikey' target='_blank'>Get a Google key</a>"
+        "</div>",
+        unsafe_allow_html=True,
+    )
 
     st.markdown("---")
-    if not cohere_api_key:
-        st.warning("Please enter your Cohere API key to proceed.")
-    if not google_api_key:
-        st.warning("Please enter your Google API key to proceed.")
+    st.markdown("**Connection status**")
+    st.markdown(
+        f"<div class='status-row'><span class='dot {'on' if cohere_api_key else 'off'}'></span>"
+        f"Cohere {'connected' if cohere_api_key else 'not configured'}</div>"
+        f"<div class='status-row'><span class='dot {'on' if google_api_key else 'off'}'></span>"
+        f"Gemini {'connected' if google_api_key else 'not configured'}</div>",
+        unsafe_allow_html=True,
+    )
     st.markdown("---")
 
 
@@ -47,18 +258,27 @@ if 'doc_embeddings' not in st.session_state:
 if cohere_api_key and google_api_key:
     try:
         co = cohere.ClientV2(api_key=cohere_api_key)
-        st.sidebar.success("Cohere Client Initialized!")
     except Exception as e:
-        st.sidebar.error(f"Cohere Initialization Failed: {e}")
+        st.sidebar.error(f"Cohere initialization failed: {e}")
 
     try:
         genai.configure(api_key=google_api_key)
         genai_client = genai
-        st.sidebar.success("Gemini Client Initialized!")
     except Exception as e:
-        st.sidebar.error(f"Gemini Initialization Failed: {e}")
+        st.sidebar.error(f"Gemini initialization failed: {e}")
 else:
-    st.info("Enter your API keys in the sidebar to start.")
+    st.info("👈 Enter your API keys in the sidebar to start.")
+
+# Sidebar: live corpus counter
+with st.sidebar:
+    st.markdown("**Knowledge base**")
+    _doc_count = len(st.session_state.get("image_paths", []))
+    st.metric(label="Indexed pages / images", value=_doc_count)
+    if _doc_count:
+        if st.button("🗑️ Clear knowledge base", use_container_width=True):
+            st.session_state.image_paths = []
+            st.session_state.doc_embeddings = None
+            st.rerun()
 
 # Information about the models
 with st.expander("ℹ️ About the models used"):
@@ -369,7 +589,6 @@ Question: {question}""", img]
 
         model = gemini_client.GenerativeModel("gemini-2.5-flash")
         response = model.generate_content(prompt)
-        contents=prompt
 
         llm_answer = response.text
         print("LLM Answer:", llm_answer) # Keep for debugging
@@ -378,44 +597,60 @@ Question: {question}""", img]
         st.error(f"Error during answer generation: {e}")
         return f"Failed to generate answer: {e}"
 
-# --- Main UI Setup ---
-st.subheader("📊 Load Sample Images")
-if cohere_api_key and co:
-    # If button clicked, load sample images into session state
-    if st.button("Load Sample Images", key="load_sample_button"):
-        sample_img_paths, sample_doc_embeddings = download_and_embed_sample_images(_cohere_client=co)
-        if sample_img_paths and sample_doc_embeddings is not None:
-            # Append sample images to session state (avoid duplicates if clicked again)
-            current_paths = set(st.session_state.image_paths)
-            new_paths = [p for p in sample_img_paths if p not in current_paths]
-            
-            if new_paths:
-                new_indices = [i for i, p in enumerate(sample_img_paths) if p in new_paths]
-                st.session_state.image_paths.extend(new_paths)
-                new_embeddings_to_add = sample_doc_embeddings[[idx for idx, p in enumerate(sample_img_paths) if p in new_paths]]
-                
-                if st.session_state.doc_embeddings is None or st.session_state.doc_embeddings.size == 0:
-                    st.session_state.doc_embeddings = new_embeddings_to_add
+# --- Step 1: Build the knowledge base ---
+st.markdown(
+    "<div class='section-title'><span class='step-num'>1</span> Build your knowledge base</div>",
+    unsafe_allow_html=True,
+)
+st.markdown(
+    "<div class='section-sub'>Load the sample dataset to try VisRAG instantly, or bring your own images and PDFs — everything is searched together.</div>",
+    unsafe_allow_html=True,
+)
+
+col_sample, col_upload = st.columns(2, gap="large")
+
+with col_sample:
+    with st.container(border=True):
+        st.markdown("**📊 Sample dataset**")
+        st.caption("Six company financial infographics — Tesla, Netflix, Nike, Google, Accenture, Tencent.")
+        if cohere_api_key and co:
+            # If button clicked, load sample images into session state
+            if st.button("Load sample images", key="load_sample_button", type="primary", use_container_width=True):
+                sample_img_paths, sample_doc_embeddings = download_and_embed_sample_images(_cohere_client=co)
+                if sample_img_paths and sample_doc_embeddings is not None:
+                    # Append sample images to session state (avoid duplicates if clicked again)
+                    current_paths = set(st.session_state.image_paths)
+                    new_paths = [p for p in sample_img_paths if p not in current_paths]
+
+                    if new_paths:
+                        new_indices = [i for i, p in enumerate(sample_img_paths) if p in new_paths]
+                        st.session_state.image_paths.extend(new_paths)
+                        new_embeddings_to_add = sample_doc_embeddings[[idx for idx, p in enumerate(sample_img_paths) if p in new_paths]]
+
+                        if st.session_state.doc_embeddings is None or st.session_state.doc_embeddings.size == 0:
+                            st.session_state.doc_embeddings = new_embeddings_to_add
+                        else:
+                            st.session_state.doc_embeddings = np.vstack((st.session_state.doc_embeddings, new_embeddings_to_add))
+                        st.success(f"Loaded {len(new_paths)} sample images.")
+                    else:
+                        st.info("Sample images already loaded.")
                 else:
-                    st.session_state.doc_embeddings = np.vstack((st.session_state.doc_embeddings, new_embeddings_to_add))
-                st.success(f"Loaded {len(new_paths)} sample images.")
-            else:
-                 st.info("Sample images already loaded.")
+                    st.error("Failed to load sample images. Check console for errors.")
         else:
-             st.error("Failed to load sample images. Check console for errors.")
-else:
-     st.warning("Enter API keys to enable loading sample images.")
+            st.warning("Enter API keys to enable loading sample images.")
 
-st.markdown("--- ")
-# --- File Uploader (Main UI) ---
-st.subheader("📤 Upload Your Images")
-st.info("Or, upload your own images or PDFs. The RAG process will search across all loaded content.")
-
-# File uploader
-uploaded_files = st.file_uploader("Upload images (PNG, JPG, JPEG) or PDFs", 
-                                type=["png", "jpg", "jpeg", "pdf"], 
-                                accept_multiple_files=True, key="image_uploader",
-                                label_visibility="collapsed")
+with col_upload:
+    with st.container(border=True):
+        st.markdown("**📤 Your files**")
+        st.caption("Upload PNG / JPG images or PDF documents. PDFs are split into per-page images automatically.")
+        # File uploader
+        uploaded_files = st.file_uploader(
+            "Upload images (PNG, JPG, JPEG) or PDFs",
+            type=["png", "jpg", "jpeg", "pdf"],
+            accept_multiple_files=True,
+            key="image_uploader",
+            label_visibility="collapsed",
+        )
 
 # Process uploaded images
 if uploaded_files and co:
@@ -483,76 +718,115 @@ if uploaded_files and co:
     elif uploaded_files: # If files were selected but none were new
          st.info("Selected images already seem to be processed.")
 
-# --- Vision RAG Section (Main UI) ---
-st.markdown("---")
-st.subheader("❓ Ask a Question")
+# --- Step 2: Ask a question (Main UI) ---
+st.markdown("<hr class='soft-div'>", unsafe_allow_html=True)
+st.markdown(
+    "<div class='section-title'><span class='step-num'>2</span> Ask a question</div>",
+    unsafe_allow_html=True,
+)
 
 if not st.session_state.image_paths:
-    st.warning("Please load sample images or upload your own images first.")
+    st.info("Load the sample dataset or upload your own files in Step 1 to begin.")
 else:
-    st.info(f"Ready to answer questions about {len(st.session_state.image_paths)} images.")
+    st.markdown(
+        f"<div class='section-sub'>Your knowledge base holds "
+        f"<b>{len(st.session_state.image_paths)}</b> page(s) / image(s). Ask anything about them.</div>",
+        unsafe_allow_html=True,
+    )
 
-    # Display thumbnails of all loaded images (optional)
-    with st.expander("View Loaded Images", expanded=False):
-        if st.session_state.image_paths:
-            num_images_to_show = len(st.session_state.image_paths)
-            cols = st.columns(5) # Show 5 thumbnails per row
-            for i in range(num_images_to_show):
-                with cols[i % 5]:
-                    # Add try-except for missing files during display
-                    try:
-                         # Display PDF pages differently? For now, just show the image
-                         st.image(st.session_state.image_paths[i], width=100, caption=os.path.basename(st.session_state.image_paths[i]))
-                    except FileNotFoundError:
-                        st.error(f"Missing: {os.path.basename(st.session_state.image_paths[i])}")
-        else:
-            st.write("No images loaded yet.")
+    # Quick example prompts
+    examples = [
+        "What is Nike's net profit?",
+        "Summarize Tesla's revenue trend",
+        "How did Netflix's subscribers change?",
+    ]
+    st.caption("Try an example:")
+    ex_cols = st.columns(len(examples))
+    for ec, ex in zip(ex_cols, examples):
+        if ec.button(ex, key=f"ex_{ex}", use_container_width=True):
+            st.session_state.main_question_input = ex
+            st.rerun()
 
-question = st.text_input("Ask a question about the loaded images:", 
-                          key="main_question_input",
-                          placeholder="E.g., What is Nike's net profit?",
-                          disabled=not st.session_state.image_paths)
+    # Display thumbnails of all loaded images
+    with st.expander(f"🖼️ View loaded content ({len(st.session_state.image_paths)})", expanded=False):
+        num_images_to_show = len(st.session_state.image_paths)
+        cols = st.columns(5)  # Show 5 thumbnails per row
+        for i in range(num_images_to_show):
+            with cols[i % 5]:
+                # Add try-except for missing files during display
+                try:
+                    st.image(st.session_state.image_paths[i], use_container_width=True,
+                             caption=os.path.basename(st.session_state.image_paths[i]))
+                except FileNotFoundError:
+                    st.error(f"Missing: {os.path.basename(st.session_state.image_paths[i])}")
 
-run_button = st.button("Run Vision RAG", key="main_run_button", 
-                      disabled=not (cohere_api_key and google_api_key and question and st.session_state.image_paths and st.session_state.doc_embeddings is not None and st.session_state.doc_embeddings.size > 0))
-
-# Output Area
-st.markdown("### Results")
-retrieved_image_placeholder = st.empty()
-answer_placeholder = st.empty()
+# Question input + run button on one row
+q_col, btn_col = st.columns([4, 1], gap="small")
+with q_col:
+    question = st.text_input(
+        "Ask a question about the loaded images:",
+        key="main_question_input",
+        placeholder="e.g. What is Nike's net profit?",
+        disabled=not st.session_state.image_paths,
+        label_visibility="collapsed",
+    )
+with btn_col:
+    run_button = st.button(
+        "🔍 Run",
+        key="main_run_button",
+        type="primary",
+        use_container_width=True,
+        disabled=not (cohere_api_key and google_api_key and question and st.session_state.image_paths
+                      and st.session_state.doc_embeddings is not None and st.session_state.doc_embeddings.size > 0),
+    )
 
 # Run search and answer logic
 if run_button:
     if co and genai_client and st.session_state.doc_embeddings is not None and len(st.session_state.doc_embeddings) > 0:
-         with st.spinner("Finding relevant image..."):
-            # Ensure embeddings and paths match before search
-             if len(st.session_state.image_paths) != st.session_state.doc_embeddings.shape[0]:
-                 st.error("Error: Mismatch between number of images and embeddings. Cannot proceed.")
-             else:
+        # Ensure embeddings and paths match before search
+        if len(st.session_state.image_paths) != st.session_state.doc_embeddings.shape[0]:
+            st.error("Error: Mismatch between number of images and embeddings. Cannot proceed.")
+        else:
+            with st.spinner("Searching your knowledge base…"):
                 top_image_path = search(question, co, st.session_state.doc_embeddings, st.session_state.image_paths)
 
-                if top_image_path:
-                    caption = f"Retrieved content for: '{question}' (Source: {os.path.basename(top_image_path)})"
-                    # Add source PDF name if it's a page image
-                    if top_image_path.startswith("pdf_pages/"):
-                         parts = top_image_path.split(os.sep)
-                         if len(parts) >= 3:
-                             pdf_name = parts[1]
-                             page_name = parts[-1]
-                             caption = f"Retrieved content for: '{question}' (Source: {pdf_name}.pdf, {page_name.replace('.png','')})"
+            if top_image_path:
+                # Build a friendly source label
+                source = os.path.basename(top_image_path)
+                if top_image_path.startswith("pdf_pages/"):
+                    parts = top_image_path.split(os.sep)
+                    if len(parts) >= 3:
+                        source = f"{parts[1]}.pdf · {parts[-1].replace('.png', '')}"
 
-                    retrieved_image_placeholder.image(top_image_path, caption=caption, use_container_width=True)
+                with st.spinner("Generating answer with Gemini…"):
+                    final_answer = answer(question, top_image_path, genai_client)
 
-                    with st.spinner("Generating answer..."):
-                        final_answer = answer(question, top_image_path, genai_client)
-                        answer_placeholder.markdown(f"**Answer:**\n{final_answer}")
-                else:
-                    retrieved_image_placeholder.warning("Could not find a relevant image for your question.")
-                    answer_placeholder.text("") # Clear answer placeholder
+                st.markdown("<hr class='soft-div'>", unsafe_allow_html=True)
+                st.markdown("<div class='section-title'>Answer</div>", unsafe_allow_html=True)
+
+                # Retrieved source image on top...
+                st.markdown("<div class='section-sub'>Retrieved source</div>", unsafe_allow_html=True)
+                img_col, _ = st.columns([2, 1])
+                with img_col:
+                    st.image(top_image_path, use_container_width=True, caption=source)
+
+                # ...answer card below the image
+                st.markdown(
+                    f"<div class='section-sub' style='margin-top:1rem;'>Response to: "
+                    f"“{html.escape(question)}”</div>",
+                    unsafe_allow_html=True,
+                )
+                safe_answer = html.escape(final_answer).replace("\n", "<br>")
+                st.markdown(f"<div class='answer-card'>{safe_answer}</div>", unsafe_allow_html=True)
+            else:
+                st.warning("Could not find a relevant image for your question.")
     else:
         # This case should ideally be prevented by the disabled state of the button
         st.error("Cannot run RAG. Check API clients and ensure images are loaded with embeddings.")
 
 # Footer
-st.markdown("---")
-st.caption("Vision RAG with Cohere Embed-4 | Built with Streamlit, Cohere Embed-4, and Google Gemini 2.5 Flash")
+st.markdown(
+    "<div class='app-footer'>VisRAG · Visual Retrieval-Augmented Generation<br>"
+    "Powered by Cohere Embed-4 &nbsp;·&nbsp; Google Gemini 2.5 Flash &nbsp;·&nbsp; Streamlit</div>",
+    unsafe_allow_html=True,
+)

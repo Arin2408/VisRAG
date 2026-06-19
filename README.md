@@ -1,4 +1,4 @@
-# Vision RAG with Cohere Embed-4 🖼️
+# VisRAG with Cohere Embed-4 🖼️
 
 A powerful visual Retrieval-Augmented Generation (RAG) system that utilizes Cohere's state-of-the-art Embed-4 model for multimodal embedding and Google's efficient Gemini 2.5 Flash model for answering questions about images and PDF pages.
 
@@ -24,28 +24,24 @@ A powerful visual Retrieval-Augmented Generation (RAG) system that utilizes Cohe
 
 Follow these steps to set up and run the application:
 
-1.  **Clone and Navigate to Directory** :
-    ```bash
-    git clone https://github.com/Shubhamsaboo/awesome-llm-apps.git
-    cd awesome-llm-apps/rag_tutorials/vision_rag
-    ```
 
-2.  **Install Dependencies**:
+
+1.  **Install Dependencies**:
     ```bash
     pip install -r requirements.txt
     ```
     *(Ensure you have the latest `PyMuPDF` installed along with other requirements)*
 
-3.  **Set up your API keys**:
+2.  **Set up your API keys**:
     - Get a Cohere API key from: [https://dashboard.cohere.com/api-keys](https://dashboard.cohere.com/api-keys)
     - Get a Google API key from: [https://aistudio.google.com/app/apikey](https://aistudio.google.com/app/apikey)
 
-4.  **Run the Streamlit app**:
+3.  **Run the Streamlit app**:
     ```bash
     streamlit run vision_rag.py
     ```
 
-5.  **Access the Web Interface**:
+4.  **Access the Web Interface**:
     - Streamlit will provide a local URL (usually `http://localhost:8501`) in your terminal.
     - Open this URL in your web browser.
 
@@ -82,8 +78,6 @@ The application follows a two-stage RAG process:
 
 ## Use Cases
 
-- Analyze financial charts and extract key figures or trends.
-- Answer specific questions about diagrams, flowcharts, or infographics within images or PDFs.
 - Extract information from tables or text within screenshots or PDF pages without explicit OCR.
 - Build and query visual knowledge bases (from images and PDFs) using natural language.
 - Understand the content of various complex visual documents, including multi-page reports.
